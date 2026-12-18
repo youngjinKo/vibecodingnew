@@ -1,0 +1,6 @@
+build/
+dist/
+*.spec
+app.ico
+__pycache__/
+build.log
