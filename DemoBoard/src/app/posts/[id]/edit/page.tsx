@@ -9,7 +9,7 @@ export default async function EditPostPage({ params }: PageProps<"/posts/[id]/ed
   const user = await getCurrentUser();
   if (!user) redirect(`/login?next=/posts/${id}/edit`);
 
-  const post = getPost(Number(id));
+  const post = await getPost(Number(id));
   if (!post) notFound();
   if (post.user_id !== user.id) redirect(`/posts/${id}`);
 

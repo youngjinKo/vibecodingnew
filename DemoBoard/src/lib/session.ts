@@ -52,7 +52,7 @@ export const getCurrentUser = cache(async () => {
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, getKey(), { algorithms: ["HS256"] });
-    const user = findUserById(Number(payload.uid));
+    const user = await findUserById(Number(payload.uid));
     if (!user) return null;
     return {
       id: user.id,

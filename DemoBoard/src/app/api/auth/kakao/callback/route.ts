@@ -65,7 +65,9 @@ export async function GET(request: NextRequest) {
       me.kakao_account?.profile?.nickname || me.properties?.nickname || `카카오${kakaoId.slice(-4)}`;
 
     // 최초 로그인 시 자동 회원가입
-    const userId = findUserByKakaoId(kakaoId)?.id ?? createKakaoUser(kakaoId, nickname);
+    const existing = await findUserByKakaoId(kakaoId);
+    const userId = existing?.id ?? (await createKakaoUser(kakaoId, nickname));
+
     const res = NextResponse.redirect(new URL("/posts", request.url));
     res.cookies.set(SESSION_COOKIE, await signSessionToken(userId), sessionCookieOptions);
     res.cookies.delete(KAKAO_STATE_COOKIE);

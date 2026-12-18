@@ -1,58 +1,72 @@
 import "server-only";
-import { DatabaseSync } from "node:sqlite";
-import fs from "node:fs";
-import path from "node:path";
+import { neon } from "@neondatabase/serverless";
 
 /**
- * SQLite 데이터베이스 (Node.js 내장 node:sqlite 사용 – 별도 네이티브 모듈 불필요)
- * 데이터 파일: <프로젝트>/data/demoboard.db
+ * Neon(PostgreSQL) 데이터베이스
+ * 접속 정보: .env.local 의 DATABASE_URL
+ * 테이블은 첫 쿼리 때 자동으로 생성됩니다 (CREATE TABLE IF NOT EXISTS).
  */
-const globalForDb = globalThis as unknown as { __demoboardDb?: DatabaseSync };
-
-function createDb() {
-  const dir = path.join(process.cwd(), "data");
-  fs.mkdirSync(dir, { recursive: true });
-  const db = new DatabaseSync(path.join(dir, "demoboard.db"));
-
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA foreign_keys = ON;
-
-    CREATE TABLE IF NOT EXISTS users (
-      id            INTEGER PRIMARY KEY AUTOINCREMENT,
-      username      TEXT UNIQUE,
-      password_hash TEXT,
-      kakao_id      TEXT UNIQUE,
-      nickname      TEXT NOT NULL,
-      created_at    TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS posts (
-      id         INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      title      TEXT NOT NULL,
-      content    TEXT NOT NULL,
-      views      INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS comments (
-      id         INTEGER PRIMARY KEY AUTOINCREMENT,
-      post_id    INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
-      user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      content    TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id);
-  `);
-  return db;
+let client: ReturnType<typeof neon> | undefined;
+function sql() {
+  if (!client) {
+    const url = process.env.DATABASE_URL;
+    if (!url) throw new Error("DATABASE_URL 환경변수를 설정하세요 (.env.local).");
+    client = neon(url);
+  }
+  return client;
 }
 
-export const db = globalForDb.__demoboardDb ?? createDb();
-if (process.env.NODE_ENV !== "production") globalForDb.__demoboardDb = db;
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS users (
+     id            SERIAL PRIMARY KEY,
+     username      TEXT UNIQUE,
+     password_hash TEXT,
+     kakao_id      TEXT UNIQUE,
+     nickname      TEXT NOT NULL,
+     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+   )`,
+  `CREATE TABLE IF NOT EXISTS posts (
+     id         SERIAL PRIMARY KEY,
+     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     title      TEXT NOT NULL,
+     content    TEXT NOT NULL,
+     views      INTEGER NOT NULL DEFAULT 0,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+   )`,
+  `CREATE TABLE IF NOT EXISTS comments (
+     id         SERIAL PRIMARY KEY,
+     post_id    INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     content    TEXT NOT NULL,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id)`,
+];
+
+const globalForDb = globalThis as unknown as { __demoboardSchema?: Promise<void> };
+
+/** 스키마를 서버 프로세스당 한 번만 생성 */
+function ensureSchema() {
+  globalForDb.__demoboardSchema ??= (async () => {
+    for (const stmt of SCHEMA) await sql().query(stmt);
+  })().catch((e) => {
+    globalForDb.__demoboardSchema = undefined; // 실패 시 다음 요청에서 재시도
+    throw e;
+  });
+  return globalForDb.__demoboardSchema;
+}
+
+/** 파라미터 바인딩 쿼리 ($1, $2 ...) */
+async function query<T>(text: string, params: unknown[] = []): Promise<T[]> {
+  await ensureSchema();
+  return (await sql().query(text, params)) as T[];
+}
+
+async function one<T>(text: string, params: unknown[] = []): Promise<T | undefined> {
+  return (await query<T>(text, params))[0];
+}
 
 /* ---------- 타입 ---------- */
 
@@ -62,14 +76,14 @@ export type User = {
   password_hash: string | null;
   kakao_id: string | null;
   nickname: string;
-  created_at: string;
+  created_at: Date;
 };
 
 export type PostListItem = {
   id: number;
   title: string;
   views: number;
-  created_at: string;
+  created_at: Date;
   author: string;
   comment_count: number;
 };
@@ -80,8 +94,8 @@ export type Post = {
   title: string;
   content: string;
   views: number;
-  created_at: string;
-  updated_at: string;
+  created_at: Date;
+  updated_at: Date;
   author: string;
 };
 
@@ -90,121 +104,121 @@ export type Comment = {
   post_id: number;
   user_id: number;
   content: string;
-  created_at: string;
+  created_at: Date;
   author: string;
 };
 
 /* ---------- 사용자 ---------- */
 
 export function findUserById(id: number) {
-  return db.prepare("SELECT * FROM users WHERE id = ?").get(id) as User | undefined;
+  return one<User>("SELECT * FROM users WHERE id = $1", [id]);
 }
 
 export function findUserByUsername(username: string) {
-  return db.prepare("SELECT * FROM users WHERE username = ?").get(username) as User | undefined;
+  return one<User>("SELECT * FROM users WHERE username = $1", [username]);
 }
 
 export function findUserByKakaoId(kakaoId: string) {
-  return db.prepare("SELECT * FROM users WHERE kakao_id = ?").get(kakaoId) as User | undefined;
+  return one<User>("SELECT * FROM users WHERE kakao_id = $1", [kakaoId]);
 }
 
-export function createLocalUser(username: string, passwordHash: string, nickname: string) {
-  const r = db
-    .prepare("INSERT INTO users (username, password_hash, nickname) VALUES (?, ?, ?)")
-    .run(username, passwordHash, nickname);
-  return Number(r.lastInsertRowid);
+export async function createLocalUser(username: string, passwordHash: string, nickname: string) {
+  const row = await one<{ id: number }>(
+    "INSERT INTO users (username, password_hash, nickname) VALUES ($1, $2, $3) RETURNING id",
+    [username, passwordHash, nickname],
+  );
+  return row!.id;
 }
 
-export function createKakaoUser(kakaoId: string, nickname: string) {
-  const r = db
-    .prepare("INSERT INTO users (kakao_id, nickname) VALUES (?, ?)")
-    .run(kakaoId, nickname);
-  return Number(r.lastInsertRowid);
+export async function createKakaoUser(kakaoId: string, nickname: string) {
+  const row = await one<{ id: number }>(
+    "INSERT INTO users (kakao_id, nickname) VALUES ($1, $2) RETURNING id",
+    [kakaoId, nickname],
+  );
+  return row!.id;
 }
 
 /* ---------- 게시글 ---------- */
 
-export function listPosts(opts: { page: number; pageSize: number; q?: string }) {
+export async function listPosts(opts: { page: number; pageSize: number; q?: string }) {
   const { page, pageSize, q } = opts;
-  const where = q ? "WHERE p.title LIKE ? OR p.content LIKE ?" : "";
-  const args = q ? [`%${q}%`, `%${q}%`] : [];
+  const where = q ? "WHERE p.title ILIKE $1 OR p.content ILIKE $1" : "";
+  const args: unknown[] = q ? [`%${q}%`] : [];
+  const n = args.length;
 
-  const total = (
-    db.prepare(`SELECT COUNT(*) AS c FROM posts p ${where}`).get(...args) as { c: number }
-  ).c;
-
-  const rows = db
-    .prepare(
+  const [count, rows] = await Promise.all([
+    one<{ c: number }>(`SELECT COUNT(*)::int AS c FROM posts p ${where}`, args),
+    query<PostListItem>(
       `SELECT p.id, p.title, p.views, p.created_at, u.nickname AS author,
-              (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
+              (SELECT COUNT(*)::int FROM comments c WHERE c.post_id = p.id) AS comment_count
          FROM posts p JOIN users u ON u.id = p.user_id
          ${where}
          ORDER BY p.id DESC
-         LIMIT ? OFFSET ?`,
-    )
-    .all(...args, pageSize, (page - 1) * pageSize) as PostListItem[];
+         LIMIT $${n + 1} OFFSET $${n + 2}`,
+      [...args, pageSize, (page - 1) * pageSize],
+    ),
+  ]);
 
-  return { rows, total };
+  return { rows, total: count?.c ?? 0 };
 }
 
 export function getPost(id: number) {
-  return db
-    .prepare(
-      `SELECT p.*, u.nickname AS author
-         FROM posts p JOIN users u ON u.id = p.user_id
-        WHERE p.id = ?`,
-    )
-    .get(id) as Post | undefined;
+  return one<Post>(
+    `SELECT p.*, u.nickname AS author
+       FROM posts p JOIN users u ON u.id = p.user_id
+      WHERE p.id = $1`,
+    [id],
+  );
 }
 
-export function incrementViews(id: number) {
-  db.prepare("UPDATE posts SET views = views + 1 WHERE id = ?").run(id);
+export async function incrementViews(id: number) {
+  await query("UPDATE posts SET views = views + 1 WHERE id = $1", [id]);
 }
 
-export function createPost(userId: number, title: string, content: string) {
-  const r = db
-    .prepare("INSERT INTO posts (user_id, title, content) VALUES (?, ?, ?)")
-    .run(userId, title, content);
-  return Number(r.lastInsertRowid);
+export async function createPost(userId: number, title: string, content: string) {
+  const row = await one<{ id: number }>(
+    "INSERT INTO posts (user_id, title, content) VALUES ($1, $2, $3) RETURNING id",
+    [userId, title, content],
+  );
+  return row!.id;
 }
 
-export function updatePost(id: number, title: string, content: string) {
-  db.prepare(
-    "UPDATE posts SET title = ?, content = ?, updated_at = datetime('now') WHERE id = ?",
-  ).run(title, content, id);
+export async function updatePost(id: number, title: string, content: string) {
+  await query("UPDATE posts SET title = $1, content = $2, updated_at = now() WHERE id = $3", [
+    title,
+    content,
+    id,
+  ]);
 }
 
-export function deletePost(id: number) {
-  db.prepare("DELETE FROM posts WHERE id = ?").run(id);
+export async function deletePost(id: number) {
+  await query("DELETE FROM posts WHERE id = $1", [id]);
 }
 
 /* ---------- 댓글 ---------- */
 
 export function listComments(postId: number) {
-  return db
-    .prepare(
-      `SELECT c.*, u.nickname AS author
-         FROM comments c JOIN users u ON u.id = c.user_id
-        WHERE c.post_id = ?
-        ORDER BY c.id ASC`,
-    )
-    .all(postId) as Comment[];
-}
-
-export function getComment(id: number) {
-  return db.prepare("SELECT * FROM comments WHERE id = ?").get(id) as
-    | Omit<Comment, "author">
-    | undefined;
-}
-
-export function createComment(postId: number, userId: number, content: string) {
-  db.prepare("INSERT INTO comments (post_id, user_id, content) VALUES (?, ?, ?)").run(
-    postId,
-    userId,
-    content,
+  return query<Comment>(
+    `SELECT c.*, u.nickname AS author
+       FROM comments c JOIN users u ON u.id = c.user_id
+      WHERE c.post_id = $1
+      ORDER BY c.id ASC`,
+    [postId],
   );
 }
 
-export function deleteComment(id: number) {
-  db.prepare("DELETE FROM comments WHERE id = ?").run(id);
+export function getComment(id: number) {
+  return one<Omit<Comment, "author">>("SELECT * FROM comments WHERE id = $1", [id]);
+}
+
+export async function createComment(postId: number, userId: number, content: string) {
+  await query("INSERT INTO comments (post_id, user_id, content) VALUES ($1, $2, $3)", [
+    postId,
+    userId,
+    content,
+  ]);
+}
+
+export async function deleteComment(id: number) {
+  await query("DELETE FROM comments WHERE id = $1", [id]);
 }

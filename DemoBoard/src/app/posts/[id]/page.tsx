@@ -17,15 +17,16 @@ export default async function PostDetailPage({ params }: PageProps<"/posts/[id]"
   const postId = Number(id);
   if (!Number.isInteger(postId)) notFound();
 
-  if (!getPost(postId)) notFound();
-
   // 실제 페이지 방문일 때만 조회수 증가 (댓글 등록 후 재렌더링·프리페치는 제외)
   const h = await headers();
-  if (!h.has("next-action") && !h.has("next-router-prefetch")) incrementViews(postId);
-  const post = getPost(postId)!;
+  if (!h.has("next-action") && !h.has("next-router-prefetch")) await incrementViews(postId);
 
-  const user = await getCurrentUser();
-  const comments = listComments(postId);
+  const [post, user, comments] = await Promise.all([
+    getPost(postId),
+    getCurrentUser(),
+    listComments(postId),
+  ]);
+  if (!post) notFound();
   const isOwner = user?.id === post.user_id;
 
   return (
@@ -36,7 +37,9 @@ export default async function PostDetailPage({ params }: PageProps<"/posts/[id]"
           <CardDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="font-medium text-foreground">{post.author}</span>
             <span>{formatDate(post.created_at)}</span>
-            {post.updated_at !== post.created_at && <span>(수정됨)</span>}
+            {new Date(post.updated_at).getTime() !== new Date(post.created_at).getTime() && (
+              <span>(수정됨)</span>
+            )}
             <span className="flex items-center gap-1">
               <Eye className="size-3.5" />
               {post.views}

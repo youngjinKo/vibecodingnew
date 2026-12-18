@@ -49,10 +49,10 @@ export async function signup(_: FormState, formData: FormData): Promise<FormStat
   if (password.length < 6) return fail("비밀번호는 6자 이상이어야 합니다.");
   if (password !== passwordConfirm) return fail("비밀번호가 일치하지 않습니다.");
   if (nickname.length > 20) return fail("닉네임은 20자 이하로 입력하세요.");
-  if (findUserByUsername(username)) return fail("이미 사용 중인 아이디입니다.");
+  if (await findUserByUsername(username)) return fail("이미 사용 중인 아이디입니다.");
 
   const hash = await bcrypt.hash(password, 10);
-  const userId = createLocalUser(username, hash, nickname);
+  const userId = await createLocalUser(username, hash, nickname);
   await createSession(userId);
   redirect("/posts");
 }
@@ -62,7 +62,7 @@ export async function login(_: FormState, formData: FormData): Promise<FormState
   const password = (formData.get("password") as string) ?? "";
   const next = safeNext(str(formData, "next"));
 
-  const user = findUserByUsername(username);
+  const user = await findUserByUsername(username);
   if (!user?.password_hash || !(await bcrypt.compare(password, user.password_hash))) {
     return { error: "아이디 또는 비밀번호가 올바르지 않습니다.", values: { username } };
   }
@@ -98,7 +98,7 @@ export async function createPostAction(_: FormState, formData: FormData): Promis
   const err = validatePost(title, content);
   if (err) return { error: err, values: { title, content } };
 
-  const id = createPost(user.id, title, content);
+  const id = await createPost(user.id, title, content);
   revalidatePath("/posts");
   redirect(`/posts/${id}`);
 }
@@ -106,7 +106,7 @@ export async function createPostAction(_: FormState, formData: FormData): Promis
 export async function updatePostAction(_: FormState, formData: FormData): Promise<FormState> {
   const user = await requireUser();
   const id = Number(formData.get("id"));
-  const post = getPost(id);
+  const post = await getPost(id);
   if (!post) return { error: "게시글을 찾을 수 없습니다." };
   if (post.user_id !== user.id) return { error: "수정 권한이 없습니다." };
 
@@ -115,7 +115,7 @@ export async function updatePostAction(_: FormState, formData: FormData): Promis
   const err = validatePost(title, content);
   if (err) return { error: err, values: { title, content } };
 
-  updatePost(id, title, content);
+  await updatePost(id, title, content);
   revalidatePath("/posts");
   redirect(`/posts/${id}`);
 }
@@ -123,9 +123,9 @@ export async function updatePostAction(_: FormState, formData: FormData): Promis
 export async function deletePostAction(formData: FormData) {
   const user = await requireUser();
   const id = Number(formData.get("id"));
-  const post = getPost(id);
+  const post = await getPost(id);
   if (post && post.user_id === user.id) {
-    deletePost(id);
+    await deletePost(id);
     revalidatePath("/posts");
   }
   redirect("/posts");
@@ -139,9 +139,9 @@ export async function createCommentAction(_: FormState, formData: FormData): Pro
   const content = str(formData, "content");
   if (!content) return { error: "댓글 내용을 입력하세요." };
   if (content.length > 1000) return { error: "댓글은 1,000자 이하로 입력하세요.", values: { content } };
-  if (!getPost(postId)) return { error: "게시글을 찾을 수 없습니다." };
+  if (!(await getPost(postId))) return { error: "게시글을 찾을 수 없습니다." };
 
-  createComment(postId, user.id, content);
+  await createComment(postId, user.id, content);
   revalidatePath(`/posts/${postId}`);
   return {};
 }
@@ -149,9 +149,9 @@ export async function createCommentAction(_: FormState, formData: FormData): Pro
 export async function deleteCommentAction(formData: FormData) {
   const user = await requireUser();
   const id = Number(formData.get("id"));
-  const comment = getComment(id);
+  const comment = await getComment(id);
   if (comment && comment.user_id === user.id) {
-    deleteComment(id);
+    await deleteComment(id);
     revalidatePath(`/posts/${comment.post_id}`);
   }
 }

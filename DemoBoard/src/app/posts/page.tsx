@@ -17,7 +17,7 @@ export default async function PostsPage({ searchParams }: PageProps<"/posts">) {
   const page = Math.max(1, Number(sp.page) || 1);
 
   const user = await getCurrentUser();
-  const { rows, total } = listPosts({ page, pageSize: PAGE_SIZE, q: q || undefined });
+  const { rows, total } = await listPosts({ page, pageSize: PAGE_SIZE, q: q || undefined });
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const pageHref = (p: number) => {

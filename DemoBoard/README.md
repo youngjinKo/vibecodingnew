@@ -8,11 +8,11 @@ Next.js (App Router) + TypeScript + shadcn/ui 로 만든 게시판 데모입니�
 - **카카오 로그인**: OAuth 2.0 (최초 로그인 시 자동 가입)
 - **게시판**: 글 목록(검색·페이지네이션), 상세(조회수), 작성 / 수정 / 삭제 (작성자만)
 - **댓글**: 작성 / 삭제 (작성자만)
-- **DB**: Node.js 내장 `node:sqlite` (`data/demoboard.db` 자동 생성, 추가 설치 불필요)
+- **DB**: [Neon](https://neon.tech) PostgreSQL (`@neondatabase/serverless`, 테이블은 첫 요청 때 자동 생성)
 
 ## 실행
 
-Node.js 22.13 이상(권장 24)이 필요합니다.
+Node.js 20 이상이 필요합니다. `.env.local` 에 Neon 접속 문자열(`DATABASE_URL`)을 넣어야 합니다.
 
 ```bash
 npm install
@@ -42,7 +42,7 @@ src/
     api/auth/kakao/        카카오 OAuth 시작 / callback
   components/              화면 컴포넌트 (ui/ 는 shadcn)
   lib/
-    db.ts                  SQLite 스키마 & 쿼리
+    db.ts                  PostgreSQL(Neon) 스키마 & 쿼리
     session.ts             JWT 세션 쿠키
     actions.ts             Server Actions (인증, 게시글, 댓글)
     kakao.ts               카카오 설정
